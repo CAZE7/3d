@@ -1,0 +1,304 @@
+name: Bambu Lab P2S 3D-Druck-Optimierung
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'models/**/*.stl'
+      - 'models/**/*.STL'
+      - 'models/**/*.3mf'
+      - 'models/**/*.3MF'
+      - 'models/**/*.step'
+      - 'models/**/*.STEP'
+      - 'models/**/*.stp'
+      - 'models/**/*.STP'
+      - '!models/**/*_optimiert*.3mf'
+      - '!models/**/*_optimiert*.3MF'
+  pull_request:
+    paths:
+      - 'models/**/*.stl'
+      - 'models/**/*.STL'
+      - 'models/**/*.3mf'
+      - 'models/**/*.3MF'
+      - 'models/**/*.step'
+      - 'models/**/*.STEP'
+      - 'models/**/*.stp'
+      - 'models/**/*.STP'
+      - '!models/**/*_optimiert*.3mf'
+      - '!models/**/*_optimiert*.3MF'
+  workflow_dispatch:
+    inputs:
+      target_path:
+        description: 'Zielpfad (einzelne .stl/.3mf-Datei oder Ordner, z. B. models)'
+        required: false
+        default: 'models'
+        type: string
+      material:
+        description: 'Material-Preset für den Bambu Lab P2S'
+        required: false
+        default: 'ABS'
+        type: choice
+        options:
+          - ABS
+          - ASA
+          - PETG
+          - PLA
+      quality:
+        description: 'Qualitätsprofil'
+        required: false
+        default: 'industrial'
+        type: choice
+        options:
+          - industrial
+          - standard
+      supports:
+        description: 'Stützstrukturen'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - on
+          - off
+      auto_orient:
+        description: 'Intelligente DfAM-Druckorientierung (planare Basisflächen & minimale Überhänge)'
+        required: false
+        default: false
+        type: boolean
+      smooth_mesh:
+        description: 'Volumen-erhaltendes Taubin-Smoothing anwenden'
+        required: false
+        default: false
+        type: boolean
+      shrinkage_xy:
+        description: 'Optionale geometrische XY-Schrumpfungskompensation in % (z. B. 0.5)'
+        required: false
+        default: '0'
+        type: string
+      hole_compensation:
+        description: 'Optionale Bohrungskompensation xy_hole_compensation in mm (z. B. 0.1)'
+        required: false
+        default: '0'
+        type: string
+      structural_reinforcement:
+        description: 'Automatische 3MF-Strukturverstärkungen (Wandlinien/Gyroid/Brim) aktivieren'
+        required: false
+        default: true
+        type: boolean
+      allow_model_hooks:
+        description: 'Modellspezifische optimize.py-Hooks ausführen (NUR für geprüfte eigene Modelle aktivieren!)'
+        required: false
+        default: false
+        type: boolean
+      force:
+        description: 'Bestehende *_optimiert.3mf-Varianten neu erzeugen (Originale bleiben unverändert)'
+        required: false
+        default: false
+        type: boolean
+      create_pr:
+        description: 'Pull Request mit optimierten .3mf-Varianten erstellen'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: p2s-optimize-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  optimize-p2s:
+    name: P2S Industriequalität optimieren & validieren
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Python 3.12 einrichten
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: Abhängigkeiten installieren
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Zu optimierende Dateien ermitteln
+        id: targets
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGET: ${{ inputs.target_path }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/p2s-artifacts
+          : > /tmp/p2s-artifacts/targets.txt
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TARGET="${INPUT_TARGET:-models}"
+            echo "$TARGET" > /tmp/p2s-artifacts/targets.txt
+          else
+            if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
+              DIFF_RANGE="$BASE_SHA...HEAD"
+            elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+              DIFF_RANGE="$BEFORE_SHA..HEAD"
+            else
+              DIFF_RANGE="HEAD~1..HEAD"
+            fi
+
+            git diff --name-only --diff-filter=AM "$DIFF_RANGE" -- 'models/' | while IFS= read -r file; do
+              lower="$(echo "$file" | tr '[:upper:]' '[:lower:]')"
+              case "$lower" in
+                *_optimiert*.3mf) continue ;;
+                *.stl|*.3mf|*.step|*.stp)
+                  if [ -f "$file" ]; then
+                    echo "$file" >> /tmp/p2s-artifacts/targets.txt
+                  fi
+                  ;;
+              esac
+            done
+          fi
+
+          if [ -s /tmp/p2s-artifacts/targets.txt ]; then
+            echo "has_targets=true" >> "$GITHUB_OUTPUT"
+            echo "Gefundene Ziele:"
+            cat /tmp/p2s-artifacts/targets.txt
+          else
+            echo "has_targets=false" >> "$GITHUB_OUTPUT"
+            echo "Keine neuen unoptimierten .stl/.3mf-Dateien gefunden."
+          fi
+
+      - name: Bambu Lab P2S Optimierung ausführen
+        id: optimize
+        if: steps.targets.outputs.has_targets == 'true'
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MATERIAL: ${{ inputs.material || 'ABS' }}
+          QUALITY: ${{ inputs.quality || 'industrial' }}
+          SUPPORTS: ${{ inputs.supports || 'auto' }}
+          AUTO_ORIENT: ${{ inputs.auto_orient || false }}
+          SMOOTH_MESH: ${{ inputs.smooth_mesh || false }}
+          SHRINKAGE_XY: ${{ inputs.shrinkage_xy || '0' }}
+          HOLE_COMPENSATION: ${{ inputs.hole_compensation || '0' }}
+          STRUCTURAL_REINFORCEMENT: ${{ inputs.structural_reinforcement != false }}
+          ALLOW_MODEL_HOOKS: ${{ inputs.allow_model_hooks || false }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+          mapfile -t TARGETS < /tmp/p2s-artifacts/targets.txt
+
+          ARGS=(
+            --material "$MATERIAL"
+            --quality "$QUALITY"
+            --supports "$SUPPORTS"
+            --shrinkage-xy "$SHRINKAGE_XY"
+            --hole-compensation "$HOLE_COMPENSATION"
+            --report /tmp/p2s-artifacts/optimization-report.md
+            --json-report /tmp/p2s-artifacts/optimization-report.json
+          )
+          if [ "$AUTO_ORIENT" = "true" ]; then
+            ARGS+=(--auto-orient)
+          fi
+          if [ "$SMOOTH_MESH" = "true" ]; then
+            ARGS+=(--smooth-mesh)
+          fi
+          if [ "$STRUCTURAL_REINFORCEMENT" = "false" ]; then
+            ARGS+=(--no-structural-reinforcement)
+          fi
+          # Sicherheit (AGENTS.md): Per-Modell-Hooks niemals bei push/pull_request ausführen,
+          # sondern ausschließlich bei explizitem manuellem workflow_dispatch-Opt-In.
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_MODEL_HOOKS" = "true" ]; then
+            ARGS+=(--allow-model-hooks)
+          fi
+          if [ "$FORCE" = "true" ]; then
+            ARGS+=(--force)
+          fi
+
+          python3 scripts/optimize_p2s.py "${ARGS[@]}" "${TARGETS[@]}"
+
+          # Erzeugte .3mf-Dateien aus dem JSON-Bericht auslesen und validieren
+          python3 - <<'PY'
+          import json, pathlib, shutil, subprocess, sys
+
+          report = json.loads(pathlib.Path("/tmp/p2s-artifacts/optimization-report.json").read_text(encoding="utf-8"))
+          generated = [
+              entry["output_path"]
+              for entry in report
+              if not entry.get("skipped") and entry.get("output_path")
+          ]
+          out_dir = pathlib.Path("/tmp/p2s-artifacts/optimized-3mf")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          for p_str in generated:
+              p = pathlib.Path(p_str)
+              if not p.exists():
+                  print(f"Erwartete Ausgabedatei fehlt: {p}", file=sys.stderr)
+                  sys.exit(1)
+              shutil.copy2(p, out_dir / p.name)
+
+          if generated:
+              cmd = [sys.executable, "scripts/optimize_p2s.py", "--validate-only", *generated]
+              subprocess.run(cmd, check=True)
+              print(f"{len(generated)} erzeugte .3mf-Datei(en) erfolgreich validiert.")
+          else:
+              print("Keine neuen .3mf-Dateien erzeugt (alle Ziele übersprungen).")
+          PY
+
+          if [ -f /tmp/p2s-artifacts/optimization-report.md ]; then
+            cat /tmp/p2s-artifacts/optimization-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ -n "$(git status --porcelain -- 'models/')" ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Optimierte 3MF-Dateien und Bericht als Artefakt hochladen
+        if: steps.targets.outputs.has_targets == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: p2s-optimized-models-${{ github.run_id }}
+          path: |
+            /tmp/p2s-artifacts/optimization-report.md
+            /tmp/p2s-artifacts/optimization-report.json
+            /tmp/p2s-artifacts/optimized-3mf/*.3mf
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Pull Request mit optimierten P2S-Varianten erstellen
+        if: |
+          steps.optimize.outputs.has_changes == 'true' &&
+          (
+            (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+            (github.event_name == 'workflow_dispatch' && inputs.create_pr == true)
+          )
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: 'chore(models): automatisierte Bambu Lab P2S Optimierung'
+          branch: automation/p2s-optimize
+          delete-branch: true
+          title: 'Automatische Bambu Lab P2S 3D-Druck-Optimierung'
+          body: |
+            ## Zusammenfassung
+
+            Dieser Pull Request wurde automatisch durch die Bambu-Lab-P2S-Optimierungspipeline erzeugt.
+
+            - **Originaldateien** bleiben vollständig unverändert.
+            - Alle erzeugten `*_optimiert.3mf`-Varianten wurden auf Archiv-Integrität, gültige 3D-Geometrie und P2S-Druckerprofil validiert.
+            - Der vollständige Optimierungsbericht liegt im Workflow-Lauf als Zusammenfassung und Artefakt vor.
+          labels: |
+            automated
+            p2s-optimization

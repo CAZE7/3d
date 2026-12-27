@@ -1,0 +1,10 @@
+[project]
+name = "p2s-optimizer"
+version = "1.0.0"
+description = "Automatisierte 3D-Druck-Optimierungspipeline für den Bambu Lab P2S"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts"]
+addopts = "-v"

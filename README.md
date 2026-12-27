@@ -20,6 +20,22 @@ models/
       kabelhalter.step
 ```
 
+## Automatisierte Bambu Lab P2S Optimierung
+
+Dieses Repository enthält eine **zweistufige, automatisierte Optimierungspipeline** für den **Bambu Lab P2S** (0,4 mm Düse, 256 × 256 × 256 mm Bauraum):
+
+1. **Stufe 1 – CAD- & Python-Struktur-/Geometrie-Optimierung (DfAM):**
+   - **Intelligente Druckorientierung (`--auto-orient`):** Bewertet planare Basisflächen, stabile Posen der konvexen Hülle und Kardinalachsen auf maximale Bettauflage, minimale Überhänge (> 45° / > 60°) und geringes Warping-Risiko.
+   - **Geometrie- & Struktur-Optimierung:** Wasserdichtheits-Reparatur, sichere Basis-Planarisierung auf `Z = 0`, optionales volumen-erhaltendes Taubin-Smoothing (`--smooth-mesh`), optionale XY/Z-Schrumpfungs- & Bohrungskompensation (`--shrinkage-xy`, `--hole-compensation`), Kerbspannungs- & Warping-Diagnose sowie automatische 3MF-Strukturverstärkungen (Wandlinien, `gyroid`-Infill, breiterer Brim).
+   - **CAD- & Hook-Integration:** Unterstützt `.step`/`.stp`-CAD-Dateien über ein optionales CAD-Backend (`cadquery` / `build123d`, inkl. Fillets/Fasen) sowie optionale modellspezifische `optimize.py`-Skripte (streng opt-in via `--allow-model-hooks` gemäß `AGENTS.md`).
+2. **Stufe 2 – Bambu Lab P2S Slicer- & 3MF-Packaging:**
+   - Verpackt die optimierte Geometrie mit referenzgeprüften P2S-Druckeinstellungen (Basis: `Sprinter_Dashboard_Hatch_Prop_V2_P2S_ABS_optimiert PERFEKT.3mf`) als Bambu-Studio-/OrcaSlicer-kompatible `.3mf` und validiert das Archiv automatisch. Originaldateien werden dabei **niemals** überschrieben.
+
+- **Automatisch per GitHub Actions:** Neue oder geänderte `.stl`-, `.3mf`- und `.step`/`.stp`-Dateien unter `models/**` werden automatisch optimiert, validiert und per Pull Request bereitgestellt.
+- **Manuell & lokal nutzbar:** Über **Actions → „Bambu Lab P2S 3D-Druck-Optimierung“** (mit Material `ABS`/`ASA`/`PETG`/`PLA`, Qualität `industrial`/`standard` und DfAM-Optionen) oder lokal via `python3 scripts/optimize_p2s.py models/<datei>.stl --auto-orient`.
+
+Ausführliche Dokumentation, DfAM-Details, Hook-Vorlage, Profiltabellen und CLI-Beispiele findest du in [`docs/P2S_OPTIMIERUNG.md`](docs/P2S_OPTIMIERUNG.md).
+
 ## Hinweise
 
 - Dieses Repository ist **öffentlich**. Hochgeladene Dateien und Metadaten können von allen im Internet angesehen und heruntergeladen werden.
