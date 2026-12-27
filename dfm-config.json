@@ -1,0 +1,92 @@
+{
+  "default_profile": "p2s_abs",
+  "profiles": {
+    "p2s_abs": {
+      "description": "Bambu Lab P2S (256x256x256 mm, 0.4 mm nozzle) with ABS filament",
+      "printer": {
+        "name": "Bambu Lab P2S",
+        "material": "ABS",
+        "printable_width_mm": 256.0,
+        "printable_depth_mm": 256.0,
+        "printable_height_mm": 256.0,
+        "nozzle_diameter_mm": 0.4,
+        "default_brim_width_mm": 0.0
+      },
+      "analysis": {
+        "bed_contact_z_tolerance_mm": 0.5,
+        "wall_thickness_samples": 300,
+        "wall_thickness_min_hit_mm": 0.05,
+        "orientation_improvement_min_pct": 1.0
+      },
+      "thresholds": {
+        "overhang_45_pct": {
+          "warn": 5.0,
+          "fail": 10.0
+        },
+        "overhang_60_pct": {
+          "warn": 3.0,
+          "fail": 8.0
+        },
+        "horizontal_ceiling_area_mm2": {
+          "warn": 500.0,
+          "fail": 2500.0
+        },
+        "min_wall_thickness_mm": {
+          "warn": 1.2,
+          "fail": 0.8
+        },
+        "min_brim_clearance_mm": {
+          "warn": 5.0,
+          "fail": 2.0
+        },
+        "require_watertight": true,
+        "warn_on_metadata_part_mismatch": true,
+        "warn_on_better_orientation": true
+      }
+    },
+    "p2s_pla": {
+      "description": "Bambu Lab P2S (256x256x256 mm, 0.4 mm nozzle) with PLA filament",
+      "printer": {
+        "name": "Bambu Lab P2S",
+        "material": "PLA",
+        "printable_width_mm": 256.0,
+        "printable_depth_mm": 256.0,
+        "printable_height_mm": 256.0,
+        "nozzle_diameter_mm": 0.4,
+        "default_brim_width_mm": 0.0
+      },
+      "analysis": {
+        "bed_contact_z_tolerance_mm": 0.5,
+        "wall_thickness_samples": 300,
+        "wall_thickness_min_hit_mm": 0.05,
+        "orientation_improvement_min_pct": 1.5
+      },
+      "thresholds": {
+        "overhang_45_pct": {
+          "warn": 8.0,
+          "fail": 15.0
+        },
+        "overhang_60_pct": {
+          "warn": 5.0,
+          "fail": 12.0
+        },
+        "horizontal_ceiling_area_mm2": {
+          "warn": 1000.0,
+          "fail": 5000.0
+        },
+        "min_wall_thickness_mm": {
+          "warn": 1.0,
+          "fail": 0.8
+        },
+        "min_brim_clearance_mm": {
+          "warn": 3.0,
+          "fail": 1.0
+        },
+        "require_watertight": true,
+        "warn_on_metadata_part_mismatch": true,
+        "warn_on_better_orientation": true
+      }
+    }
+  },
+  "model_overrides": {}
+}
