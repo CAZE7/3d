@@ -13,6 +13,7 @@ Kurze Beschreibung und vorgesehener Einsatzzweck.
 - Drucker:
 - Material:
 - Düsengröße / Schichthöhe:
+- P2S-ABS-Preset (falls verwendet, siehe [`profiles/p2s/README.md`](profiles/p2s/README.md)):
 - Einstellungen oder Besonderheiten:
 
 ## Herkunft und Lizenz

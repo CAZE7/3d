@@ -20,6 +20,10 @@ models/
       kabelhalter.step
 ```
 
+## Bambu Lab P2S ABS-Profile
+
+Versionierte, deklarative Druckprofile für industriellen ABS-Druck auf dem Bambu Lab P2S sowie das Python-CLI zum Validieren und Injizieren von `.3mf`-Dateien liegen unter [`profiles/p2s/`](profiles/p2s/README.md).
+
 ## Hinweise
 
 - Dieses Repository ist **öffentlich**. Hochgeladene Dateien und Metadaten können von allen im Internet angesehen und heruntergeladen werden.
