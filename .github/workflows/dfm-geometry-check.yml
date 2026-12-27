@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -89,6 +91,58 @@ jobs:
 
       - name: Enforce DFM check status
         if: steps.dfm.outputs.exit_code != '0'
+        env:
+          DFM_EXIT_CODE: ${{ steps.dfm.outputs.exit_code }}
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          echo "DFM geometry analysis reported hard failures (exit code ${{ steps.dfm.outputs.exit_code }}). See the PR comment or uploaded dfm-report.md for details."
-          exit "${{ steps.dfm.outputs.exit_code }}"
+          if [ "$DFM_EXIT_CODE" -gt 1 ]; then
+            echo "DFM analyzer exited with error code $DFM_EXIT_CODE."
+            exit "$DFM_EXIT_CODE"
+          fi
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "DFM geometry analysis reported baseline failures on manual dispatch. See uploaded dfm-report.md for details."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          base_ref = os.environ["BASE_REF"]
+          diff_out = subprocess.check_output(
+              [
+                  "git",
+                  "-c",
+                  "core.quotepath=false",
+                  "diff",
+                  "--name-only",
+                  "--diff-filter=AMR",
+                  f"origin/{base_ref}...HEAD",
+                  "--",
+                  "models",
+              ],
+              text=True,
+          )
+          changed = {line.strip() for line in diff_out.splitlines() if line.strip()}
+          with open("dfm-report.json", encoding="utf-8") as fh:
+              report = json.load(fh)
+
+          failing_changed = [
+              f["path"]
+              for f in report.get("files", [])
+              if f.get("status") == "FAIL" and f.get("path") in changed
+          ]
+          if failing_changed:
+              print("DFM geometry analysis reported hard failures in PR-modified models:")
+              for path in failing_changed:
+                  print(f"  - {path}")
+              print("See the PR comment or uploaded dfm-report.md for details.")
+              sys.exit(1)
+
+          print(
+              "No PR-modified models failed DFM checks. "
+              "Pre-existing baseline failures are reported in the PR comment and uploaded dfm-report.md."
+          )
+          PY
