@@ -1,0 +1,114 @@
+name: P2S Geometry & Compliance CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      package_stl:
+        description: "Optional STL path to package into a Bambu Lab P2S ABS 3MF artifact"
+        required: false
+        default: ""
+        type: string
+      strict_all:
+        description: "Fail job if any existing file in models/ fails validation"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-validate:
+    name: Unit Tests & Model Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned dependencies
+        run: python -m pip install --no-cache-dir -r requirements.txt
+
+      - name: Run unit tests
+        env:
+          PYTHONPATH: src
+        run: pytest -v
+
+      - name: Audit repository models and publish summary
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m p2s_pipeline validate models \
+            --repo-root . \
+            --markdown-out p2s-audit-report.md \
+            --json-out p2s-audit-report.json \
+            --report-only
+          cat p2s-audit-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload audit report artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: p2s-audit-report
+          path: |
+            p2s-audit-report.md
+            p2s-audit-report.json
+
+      - name: Enforce quality gate on added or modified models
+        env:
+          PYTHONPATH: src
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            mapfile -t CHANGED_MODELS < <(
+              git diff --name-only --diff-filter=AM "origin/${{ github.base_ref }}...HEAD" -- 'models/' \
+                | grep -iE '\.(stl|3mf|step|stp|obj)$' || true
+            )
+            if [ "${#CHANGED_MODELS[@]}" -gt 0 ]; then
+              echo "Validating ${#CHANGED_MODELS[@]} added/modified model file(s)..."
+              python -m p2s_pipeline validate "${CHANGED_MODELS[@]}" --repo-root .
+            else
+              echo "No model files added or modified in this pull request."
+            fi
+          elif [ "${{ inputs.strict_all }}" = "true" ]; then
+            python -m p2s_pipeline validate models --repo-root .
+          fi
+
+  package-stl:
+    name: Package STL to P2S ABS 3MF
+    if: github.event_name == 'workflow_dispatch' && inputs.package_stl != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build P2S ABS 3MF package (non-destructive)
+        env:
+          PYTHONPATH: src
+          INPUT_STL: ${{ inputs.package_stl }}
+        run: |
+          mkdir -p dist
+          STEM="$(basename "$INPUT_STL" .stl)"
+          OUT_3MF="dist/${STEM}_P2S_ABS.3mf"
+          python -m p2s_pipeline build "$INPUT_STL" --output "$OUT_3MF"
+          python -m p2s_pipeline validate "$OUT_3MF" --repo-root . --markdown-out dist/package-report.md
+          cat dist/package-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload packaged 3MF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: p2s-packaged-3mf
+          path: dist/*.3mf
