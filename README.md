@@ -20,6 +20,15 @@ models/
       kabelhalter.step
 ```
 
+## Automatisierte Bambu Lab P2S Optimierung
+
+Dieses Repository enthält eine automatisierte Optimierungspipeline für den **Bambu Lab P2S** (0,4 mm Düse, 256 × 256 × 256 mm Bauraum):
+
+- **Automatisch per GitHub Actions:** Neue oder geänderte `.stl`- und `.3mf`-Dateien unter `models/**` werden automatisch auf Geometriefehler geprüft, repariert, auf dem P2S-Druckbett zentriert/geerdet, mit industrietauglichen P2S-Druckeinstellungen (Basis: `Sprinter_Dashboard_Hatch_Prop_V2_P2S_ABS_optimiert PERFEKT.3mf`) als `.3mf` verpackt und per Pull Request bereitgestellt. Originaldateien werden dabei **niemals** überschrieben.
+- **Manuell & lokal nutzbar:** Über **Actions → „Bambu Lab P2S 3D-Druck-Optimierung“** (mit Auswahl von Material `ABS`/`ASA`/`PETG`/`PLA` und Qualitätsprofil `industrial`/`standard`) oder lokal via `python3 scripts/optimize_p2s.py models/<datei>.stl`.
+
+Ausführliche Dokumentation, Profiltabellen und CLI-Beispiele findest du in [`docs/P2S_OPTIMIERUNG.md`](docs/P2S_OPTIMIERUNG.md).
+
 ## Hinweise
 
 - Dieses Repository ist **öffentlich**. Hochgeladene Dateien und Metadaten können von allen im Internet angesehen und heruntergeladen werden.
