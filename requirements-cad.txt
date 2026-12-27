@@ -1,0 +1,11 @@
+# Optionale CAD-Abhängigkeiten für direkten .step/.stp-Import und
+# programmatische BREP-Optimierung (Fillets/Chamfers/Tessellierung).
+#
+# Für die Standard-CI und reine Mesh-Modelle (.stl/.3mf) sind diese Pakete
+# NICHT erforderlich – die Kernpipeline läuft stabil mit requirements.txt.
+#
+# Wähle eines der beiden Backends (beide werden automatisch erkannt):
+#   pip install cadquery>=2.4.0
+# oder:
+#   pip install build123d>=0.7.0
+cadquery>=2.4.0,<3.0.0

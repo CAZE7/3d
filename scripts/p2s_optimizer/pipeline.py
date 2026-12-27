@@ -9,6 +9,16 @@ from typing import Any
 
 import numpy as np
 
+from .cad_backend import (
+    STEP_EXTENSIONS,
+    CadBackendUnavailableError,
+    CadOptions,
+    ModelHookContext,
+    ModelHookReport,
+    load_and_optimize_step,
+    run_model_hook_if_allowed,
+)
+from .dfam_optimizer import DfamConfig
 from .mesh_analyzer import MeshAnalysisResult, analyze_and_repair_mesh
 from .profiles import (
     MATERIAL_PRESETS,
@@ -17,6 +27,7 @@ from .profiles import (
     build_project_settings,
 )
 from .threemf_io import (
+    LoadedModel,
     LoadedModelPart,
     ValidationResult,
     load_model,
@@ -24,7 +35,7 @@ from .threemf_io import (
     write_p2s_3mf,
 )
 
-SUPPORTED_EXTENSIONS = {".stl", ".3mf"}
+SUPPORTED_EXTENSIONS = {".stl", ".3mf", ".step", ".stp"}
 OPTIMIZED_PATTERN = re.compile(r"_optimiert(\b|[ _-]).*\.3mf$", re.IGNORECASE)
 
 
@@ -42,6 +53,11 @@ class OptimizationResult:
     project_settings: dict[str, Any] = field(default_factory=dict)
     source_metadata: dict[str, str] = field(default_factory=dict)
     validation: ValidationResult | None = None
+    cad_backend_used: str | None = None
+    cad_actions_de: list[str] = field(default_factory=list)
+    hook_report: ModelHookReport | None = None
+    slicer_reinforcements: dict[str, Any] = field(default_factory=dict)
+    slicer_reinforcement_reasons_de: list[str] = field(default_factory=list)
 
 
 def is_already_optimized(path: Path) -> bool:
@@ -103,8 +119,12 @@ def optimize_file(
     dry_run: bool = False,
     force: bool = False,
     skip_optimized: bool = True,
+    dfam_config: DfamConfig | None = None,
+    cad_options: CadOptions | None = None,
+    allow_model_hooks: bool = False,
+    cad_backend_override: Any = None,
 ) -> OptimizationResult:
-    """Optimiert eine einzelne `.stl`- oder `.3mf`-Datei für den Bambu Lab P2S."""
+    """Optimiert eine einzelne `.stl`-, `.3mf`- oder `.step`/`.stp`-Datei für den Bambu Lab P2S."""
     material_key = material.upper()
     quality_key = quality.lower()
 
@@ -115,7 +135,8 @@ def optimize_file(
     if supports not in {"auto", "on", "off"}:
         raise ValueError(f"Ungültiger Support-Modus '{supports}' (erlaubt: auto, on, off)")
 
-    if input_path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+    suffix = input_path.suffix.lower()
+    if suffix not in SUPPORTED_EXTENSIONS:
         return OptimizationResult(
             input_path=input_path,
             output_path=None,
@@ -153,12 +174,70 @@ def optimize_file(
             skip_reason=f"Ziel existiert bereits ({output_path.name}); --force zum Neu-Erzeugen",
         )
 
-    loaded = load_model(input_path)
+    # Stufe 1a: CAD-Import (.step/.stp) oder Mesh-Import (.stl/.3mf)
+    cad_backend_used: str | None = None
+    cad_actions_de: list[str] = []
+    if suffix in STEP_EXTENSIONS:
+        try:
+            cad_res = load_and_optimize_step(
+                input_path,
+                options=cad_options,
+                backend_override=cad_backend_override,
+            )
+            loaded = LoadedModel(
+                parts=[LoadedModelPart(name=input_path.stem, mesh=cad_res.mesh)],
+                metadata={},
+                source_format="step",
+            )
+            cad_backend_used = cad_res.backend_used
+            cad_actions_de = cad_res.cad_actions_de
+        except CadBackendUnavailableError as exc:
+            return OptimizationResult(
+                input_path=input_path,
+                output_path=None,
+                material=material_key,
+                quality=quality_key,
+                skipped=True,
+                skip_reason=str(exc),
+            )
+    else:
+        loaded = load_model(input_path)
+
+    # Stufe 1b: Optionaler per-Modell Python-Hook (streng opt-in gemäß AGENTS.md)
+    hook_context = ModelHookContext(
+        input_path=input_path,
+        material=material_key,
+        quality=quality_key,
+        metadata=dict(loaded.metadata),
+    )
+    raw_parts_tuples = [(p.name, p.mesh) for p in loaded.parts]
+    hooked_parts_tuples, hook_report = run_model_hook_if_allowed(
+        input_path,
+        raw_parts_tuples,
+        hook_context,
+        allow_model_hooks=allow_model_hooks,
+    )
+    loaded.parts = [LoadedModelPart(name=n, mesh=m) for n, m in hooked_parts_tuples]
+
     brim_width = (
         MATERIAL_PRESETS[material_key].default_brim_width_mm
         if material_key in {"PETG", "PLA"}
         else float(QUALITY_PROFILES[quality_key].overrides.get("brim_width", "8"))
     )
+
+    effective_dfam_cfg = dfam_config or DfamConfig(auto_orient=auto_orient)
+    if auto_orient and not effective_dfam_cfg.auto_orient:
+        effective_dfam_cfg = DfamConfig(
+            auto_orient=True,
+            flatten_base=effective_dfam_cfg.flatten_base,
+            base_flatten_tolerance_mm=effective_dfam_cfg.base_flatten_tolerance_mm,
+            smooth_mesh=effective_dfam_cfg.smooth_mesh,
+            smooth_iterations=effective_dfam_cfg.smooth_iterations,
+            shrinkage_compensation_xy_pct=effective_dfam_cfg.shrinkage_compensation_xy_pct,
+            shrinkage_compensation_z_pct=effective_dfam_cfg.shrinkage_compensation_z_pct,
+            xy_hole_compensation_mm=effective_dfam_cfg.xy_hole_compensation_mm,
+            structural_reinforcement=effective_dfam_cfg.structural_reinforcement,
+        )
 
     multi_part = len(loaded.parts) > 1
     analyses: list[MeshAnalysisResult] = []
@@ -167,9 +246,12 @@ def optimize_file(
     for part in loaded.parts:
         analysis = analyze_and_repair_mesh(
             part.mesh,
-            auto_orient=auto_orient,
+            auto_orient=effective_dfam_cfg.auto_orient,
             brim_width_mm=brim_width,
             center_on_bed=not multi_part,
+            material=material_key,
+            quality=quality_key,
+            dfam_config=effective_dfam_cfg,
         )
         analyses.append(analysis)
         repaired_parts.append(LoadedModelPart(name=part.name, mesh=analysis.mesh))
@@ -201,10 +283,26 @@ def optimize_file(
     else:
         enable_support = any(a.diagnostics.support_recommended for a in analyses)
 
+    # Adaptive 3MF-Strukturverstärkungen über alle Teilkörper zusammenführen
+    merged_reinforcements: dict[str, Any] = {}
+    merged_reasons: list[str] = []
+    for a in analyses:
+        for k, v in a.dfam.slicer_reinforcements.items():
+            if k == "wall_loops" and k in merged_reinforcements:
+                merged_reinforcements[k] = str(max(int(merged_reinforcements[k]), int(v)))
+            elif k == "brim_width" and k in merged_reinforcements:
+                merged_reinforcements[k] = str(max(int(merged_reinforcements[k]), int(v)))
+            else:
+                merged_reinforcements[k] = v
+        for r in a.dfam.slicer_reinforcement_reasons_de:
+            if r not in merged_reasons:
+                merged_reasons.append(r)
+
     project_settings = build_project_settings(
         material=material_key,
         quality=quality_key,
         enable_support=enable_support,
+        extra_overrides=merged_reinforcements or None,
     )
 
     validation: ValidationResult | None = None
@@ -230,6 +328,11 @@ def optimize_file(
         project_settings=project_settings,
         source_metadata=loaded.metadata,
         validation=validation,
+        cad_backend_used=cad_backend_used,
+        cad_actions_de=cad_actions_de,
+        hook_report=hook_report,
+        slicer_reinforcements=merged_reinforcements,
+        slicer_reinforcement_reasons_de=merged_reasons,
     )
 
 
@@ -244,6 +347,9 @@ def optimize_path(
     supports: str = "auto",
     dry_run: bool = False,
     force: bool = False,
+    dfam_config: DfamConfig | None = None,
+    cad_options: CadOptions | None = None,
+    allow_model_hooks: bool = False,
 ) -> list[OptimizationResult]:
     """Optimiert eine einzelne Datei oder rekursiv alle Modelle in einem Verzeichnis."""
     files = discover_input_files(target)
@@ -263,6 +369,9 @@ def optimize_path(
             dry_run=dry_run,
             force=force,
             skip_optimized=True,
+            dfam_config=dfam_config,
+            cad_options=cad_options,
+            allow_model_hooks=allow_model_hooks,
         )
         results.append(res)
     return results

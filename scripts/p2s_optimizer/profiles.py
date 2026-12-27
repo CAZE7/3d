@@ -312,6 +312,7 @@ def build_project_settings(
     material: str = "ABS",
     quality: str = "industrial",
     enable_support: bool = True,
+    extra_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Erstellt eine vollständige Bambu-Studio-Konfiguration für den Bambu Lab P2S."""
     material_key = material.upper()
@@ -337,6 +338,13 @@ def build_project_settings(
 
     settings["enable_support"] = "1" if enable_support else "0"
 
+    # Optionale DfAM-Strukturverstärkungen (z. B. zusätzliche Wandlinien, Gyroid-Infill, Brim, XY-Hole-Comp)
+    applied_extra_keys: set[str] = set()
+    if extra_overrides:
+        for k, v in extra_overrides.items():
+            settings[k] = copy.deepcopy(v)
+            applied_extra_keys.add(k)
+
     # Sicherstellen, dass die P2S-Maschinendefinition unverändert erhalten bleibt
     settings["printer_model"] = P2S_PRINTER_MODEL
     settings["printer_settings_id"] = P2S_PRINTER_SETTINGS_ID
@@ -346,7 +354,9 @@ def build_project_settings(
     settings["curr_bed_type"] = "Textured PEI Plate"
 
     # `different_settings_to_system` sauber nachführen
-    process_keys = sorted(set(quality_profile.overrides.keys()) | {"enable_support"})
+    process_keys = sorted(
+        set(quality_profile.overrides.keys()) | {"enable_support"} | applied_extra_keys
+    )
     filament_keys = sorted(
         k for k in material_preset.overrides.keys()
         if k not in {"filament_type", "filament_settings_id", "filament_vendor"}

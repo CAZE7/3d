@@ -9,6 +9,17 @@ import numpy as np
 import trimesh
 from scipy.spatial import cKDTree
 
+from .dfam_optimizer import (
+    DfamConfig,
+    DfamOptimizationSummary,
+    analyze_structural_dfam,
+    apply_shrinkage_compensation,
+    apply_volume_preserving_smoothing,
+    compute_overhang_and_contact,
+    compute_structural_slicer_reinforcements,
+    evaluate_and_select_orientation,
+    flatten_mesh_base,
+)
 from .profiles import P2S_BED_CENTER_XY, P2S_BUILD_VOLUME_MM
 
 OVERHANG_ANGLE_THRESHOLD_DEG = 45.0
@@ -61,6 +72,7 @@ class MeshAnalysisResult:
     degenerate_faces_removed: int = 0
     holes_filled: bool = False
     normals_fixed: bool = False
+    dfam: DfamOptimizationSummary = field(default_factory=DfamOptimizationSummary)
 
 
 def _collect_stats(mesh: trimesh.Trimesh) -> MeshStats:
@@ -88,29 +100,11 @@ def _compute_overhang_metrics(
     threshold_deg: float = OVERHANG_ANGLE_THRESHOLD_DEG,
 ) -> tuple[float, int, float]:
     """Berechnet Überhangfläche (%), Anzahl überhängender Dreiecke und Bettkontaktfläche (mm²)."""
-    if len(mesh.faces) == 0:
-        return 0.0, 0, 0.0
-
-    normals = mesh.face_normals
-    areas = mesh.area_faces
-    total_area = float(np.sum(areas))
-    if total_area <= 0.0:
-        return 0.0, 0, 0.0
-
-    min_z = float(mesh.bounds[0][2])
-    face_z_max = mesh.vertices[mesh.faces][:, :, 2].max(axis=1)
-    on_bed_mask = (face_z_max <= min_z + BED_CONTACT_Z_TOLERANCE_MM) & (normals[:, 2] < -0.85)
-    bed_contact_area = float(np.sum(areas[on_bed_mask]))
-
-    # Ein Überhang von >45° gegenüber der Vertikalen entspricht n_z < -cos(90° - 45°) = -sin(45°)
-    # Für threshold_deg (gemessen von der Vertikalen): kritisch wenn Winkel zur -Z-Achse < (90 - threshold_deg),
-    # also n_z < -sin(radians(threshold_deg))
-    nz_threshold = -float(np.sin(np.deg2rad(threshold_deg)))
-    overhang_mask = (normals[:, 2] < nz_threshold) & (~on_bed_mask)
-
-    overhang_area = float(np.sum(areas[overhang_mask]))
-    overhang_pct = (overhang_area / total_area) * 100.0
-    return overhang_pct, int(np.sum(overhang_mask)), bed_contact_area
+    oh_pct, oh_faces, _, _, bed_contact_area = compute_overhang_and_contact(
+        mesh,
+        threshold_deg=threshold_deg,
+    )
+    return oh_pct, oh_faces, bed_contact_area
 
 
 def _estimate_thin_walls(
@@ -182,45 +176,14 @@ def _estimate_thin_walls(
     return p5_thickness, thin_risk, thin_pct
 
 
-def _auto_orient_lay_flat(mesh: trimesh.Trimesh) -> tuple[trimesh.Trimesh, bool]:
+def _auto_orient_lay_flat(
+    mesh: trimesh.Trimesh,
+    *,
+    material: str = "ABS",
+) -> tuple[trimesh.Trimesh, bool]:
     """Sucht eine stabile Liegeposition mit maximaler Auflagefläche und minimalen Überhängen."""
-    try:
-        transforms, probs = trimesh.poses.compute_stable_poses(
-            mesh,
-            sigma=0.0,
-            n_samples=1,
-            threshold=0.02,
-        )
-    except Exception:
-        return mesh, False
-
-    if len(transforms) == 0:
-        return mesh, False
-
-    # Ausgangsorientierung als Basis bewerten
-    best_mesh = mesh
-    base_overhang, _, base_contact = _compute_overhang_metrics(mesh)
-    base_height = float(mesh.extents[2])
-    best_score = base_contact - (base_overhang * 15.0) - (base_height * 0.5)
-    changed = False
-
-    # Maximal die 8 stabilsten Posen prüfen
-    order = np.argsort(probs)[::-1][:8]
-    for idx in order:
-        cand = mesh.copy()
-        cand.apply_transform(transforms[idx])
-        # Prüfen, ob in P2S-Bauraum passend
-        if np.any(cand.extents > np.array(P2S_BUILD_VOLUME_MM)):
-            continue
-        overhang_pct, _, contact_area = _compute_overhang_metrics(cand)
-        height = float(cand.extents[2])
-        score = contact_area - (overhang_pct * 15.0) - (height * 0.5)
-        if score > best_score * 1.05 + 25.0:
-            best_score = score
-            best_mesh = cand
-            changed = True
-
-    return best_mesh, changed
+    oriented, evaluation = evaluate_and_select_orientation(mesh, material=material)
+    return oriented, evaluation.changed
 
 
 def analyze_and_repair_mesh(
@@ -229,14 +192,21 @@ def analyze_and_repair_mesh(
     auto_orient: bool = False,
     brim_width_mm: float = 8.0,
     center_on_bed: bool = True,
+    material: str = "ABS",
+    quality: str = "industrial",
+    dfam_config: DfamConfig | None = None,
 ) -> MeshAnalysisResult:
-    """Analysiert, repariert und positioniert ein 3D-Mesh für den Bambu Lab P2S."""
+    """Analysiert, repariert, optimiert (DfAM) und positioniert ein 3D-Mesh für den Bambu Lab P2S."""
     if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
         raise ValueError("Ungültiges oder leeres 3D-Mesh.")
+
+    cfg = dfam_config or DfamConfig(auto_orient=auto_orient)
+    effective_auto_orient = bool(auto_orient or cfg.auto_orient)
 
     work = mesh.copy()
     before = _collect_stats(work)
     repairs: list[str] = []
+    dfam_actions: list[str] = []
 
     # 1. Nicht-finite Werte entfernen
     work.remove_infinite_values()
@@ -284,12 +254,51 @@ def analyze_and_repair_mesh(
         normals_fixed = True
         repairs.append("Flächennormalen und Winding-Reihenfolge korrigiert")
 
-    # 7. Optional: automatisches Flachlegen (Lay-Flat)
+    # 7. Optionale geometrische DfAM-Optimierungen:
+    #    a) Schrumpfungskompensation (XY/Z)
+    if abs(cfg.shrinkage_compensation_xy_pct) > 1e-5 or abs(cfg.shrinkage_compensation_z_pct) > 1e-5:
+        work, scaled, scale_note = apply_shrinkage_compensation(
+            work,
+            xy_pct=cfg.shrinkage_compensation_xy_pct,
+            z_pct=cfg.shrinkage_compensation_z_pct,
+        )
+        if scaled and scale_note:
+            dfam_actions.append(scale_note)
+            repairs.append(scale_note)
+
+    #    b) Optionales volumen-erhaltendes Taubin-Smoothing
+    if cfg.smooth_mesh:
+        work, smoothed, smooth_note = apply_volume_preserving_smoothing(
+            work,
+            iterations=cfg.smooth_iterations,
+        )
+        if smoothed and smooth_note:
+            dfam_actions.append(smooth_note)
+            repairs.append(smooth_note)
+
+    #    c) Intelligente Druckorientierung (planare Basisflächen + konvexe Hülle + Kardinalachsen)
     auto_oriented = False
-    if auto_orient:
-        work, auto_oriented = _auto_orient_lay_flat(work)
+    orientation_eval = None
+    if effective_auto_orient:
+        work, orientation_eval = evaluate_and_select_orientation(work, material=material)
+        auto_oriented = orientation_eval.changed
         if auto_oriented:
-            repairs.append("Bauteil automatisch flach auf dem Druckbett ausgerichtet")
+            dfam_actions.append(orientation_eval.reason_de)
+            repairs.append(orientation_eval.reason_de)
+
+    #    d) Sichere Basis-Planarisierung vor Z=0-Erdung
+    if cfg.flatten_base:
+        work, flattened, flat_count = flatten_mesh_base(
+            work,
+            tolerance_mm=cfg.base_flatten_tolerance_mm,
+        )
+        if flattened:
+            note = (
+                f"Basisfläche planarisiert ({flat_count} leicht unebene Basis-Vertices "
+                f"innerhalb {cfg.base_flatten_tolerance_mm:.2f} mm sauber auf Z = 0,00 mm ausgerichtet)"
+            )
+            dfam_actions.append(note)
+            repairs.append(note)
 
     # 8. Auf Druckbett zentrieren (X=128, Y=128) und auf Z=0 erden
     bounds = work.bounds
@@ -316,7 +325,7 @@ def analyze_and_repair_mesh(
 
     after = _collect_stats(work)
 
-    # 9. Druckbarkeitsdiagnose
+    # 9. Druckbarkeits- & DfAM-Strukturdiagnose
     ext = after.extents_mm
     overflow_axes: list[str] = []
     for axis_name, size, limit in zip(("X", "Y", "Z"), ext, P2S_BUILD_VOLUME_MM):
@@ -329,11 +338,44 @@ def analyze_and_repair_mesh(
         and ext[1] + 2.0 * brim_width_mm <= P2S_BUILD_VOLUME_MM[1] + 1e-3
         and ext[2] <= P2S_BUILD_VOLUME_MM[2] + 1e-3
     )
+    fits_with_wider_brim = (
+        ext[0] + 20.0 <= P2S_BUILD_VOLUME_MM[0] + 1e-3
+        and ext[1] + 20.0 <= P2S_BUILD_VOLUME_MM[1] + 1e-3
+        and ext[2] <= P2S_BUILD_VOLUME_MM[2] + 1e-3
+    )
 
     overhang_pct, overhang_faces, bed_contact_area = _compute_overhang_metrics(work)
     support_recommended = overhang_pct >= 1.0
 
     min_thickness, thin_wall_risk, thin_wall_pct = _estimate_thin_walls(work)
+
+    structural = analyze_structural_dfam(
+        work,
+        material=material,
+        thin_wall_risk=thin_wall_risk,
+        overhang_area_pct=overhang_pct,
+        bed_contact_area_mm2=bed_contact_area,
+    )
+
+    slicer_reinforcements: dict[str, Any] = {}
+    slicer_reinforcement_reasons: list[str] = []
+    if cfg.structural_reinforcement:
+        slicer_reinforcements, slicer_reinforcement_reasons = compute_structural_slicer_reinforcements(
+            structural,
+            material=material,
+            quality=quality,
+            thin_wall_risk=thin_wall_risk,
+            fits_with_wider_brim=fits_with_wider_brim,
+            xy_hole_compensation_mm=cfg.xy_hole_compensation_mm,
+        )
+
+    dfam_summary = DfamOptimizationSummary(
+        orientation=orientation_eval,
+        structural=structural,
+        geometry_actions_de=dfam_actions,
+        slicer_reinforcements=slicer_reinforcements,
+        slicer_reinforcement_reasons_de=slicer_reinforcement_reasons,
+    )
 
     warnings_de: list[str] = []
     if not after.is_watertight:
@@ -395,6 +437,7 @@ def analyze_and_repair_mesh(
         degenerate_faces_removed=degenerate_faces_removed,
         holes_filled=holes_filled,
         normals_fixed=normals_fixed,
+        dfam=dfam_summary,
     )
 
 
@@ -439,5 +482,35 @@ def summarize_mesh_analysis_dict(result: MeshAnalysisResult) -> dict[str, Any]:
             ),
             "thin_wall_risk": result.diagnostics.thin_wall_risk,
             "warnings_de": result.diagnostics.warnings_de,
+        },
+        "dfam": {
+            "orientation": (
+                {
+                    "changed": result.dfam.orientation.changed,
+                    "candidates_evaluated": result.dfam.orientation.candidates_evaluated,
+                    "selected_source": result.dfam.orientation.selected_source,
+                    "before_bed_contact_mm2": round(result.dfam.orientation.before_bed_contact_mm2, 2),
+                    "after_bed_contact_mm2": round(result.dfam.orientation.after_bed_contact_mm2, 2),
+                    "before_overhang_pct": round(result.dfam.orientation.before_overhang_pct, 2),
+                    "after_overhang_pct": round(result.dfam.orientation.after_overhang_pct, 2),
+                    "reason_de": result.dfam.orientation.reason_de,
+                }
+                if result.dfam.orientation is not None
+                else None
+            ),
+            "structural": {
+                "steep_overhang_area_pct": round(result.dfam.structural.steep_overhang_area_pct, 2),
+                "steep_overhang_face_count": result.dfam.structural.steep_overhang_face_count,
+                "sharp_concave_edge_count": result.dfam.structural.sharp_concave_edge_count,
+                "sharp_concave_edge_length_mm": round(result.dfam.structural.sharp_concave_edge_length_mm, 2),
+                "stress_concentration_risk": result.dfam.structural.stress_concentration_risk,
+                "warp_risk_level": result.dfam.structural.warp_risk_level,
+                "warp_risk_score": result.dfam.structural.warp_risk_score,
+                "warp_risk_reason_de": result.dfam.structural.warp_risk_reason_de,
+                "structural_recommendations_de": result.dfam.structural.structural_recommendations_de,
+            },
+            "geometry_actions_de": result.dfam.geometry_actions_de,
+            "slicer_reinforcements": result.dfam.slicer_reinforcements,
+            "slicer_reinforcement_reasons_de": result.dfam.slicer_reinforcement_reasons_de,
         },
     }

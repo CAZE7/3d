@@ -9,6 +9,10 @@ on:
       - 'models/**/*.STL'
       - 'models/**/*.3mf'
       - 'models/**/*.3MF'
+      - 'models/**/*.step'
+      - 'models/**/*.STEP'
+      - 'models/**/*.stp'
+      - 'models/**/*.STP'
       - '!models/**/*_optimiert*.3mf'
       - '!models/**/*_optimiert*.3MF'
   pull_request:
@@ -17,6 +21,10 @@ on:
       - 'models/**/*.STL'
       - 'models/**/*.3mf'
       - 'models/**/*.3MF'
+      - 'models/**/*.step'
+      - 'models/**/*.STEP'
+      - 'models/**/*.stp'
+      - 'models/**/*.STP'
       - '!models/**/*_optimiert*.3mf'
       - '!models/**/*_optimiert*.3MF'
   workflow_dispatch:
@@ -54,7 +62,32 @@ on:
           - on
           - off
       auto_orient:
-        description: 'Bauteile automatisch flach auf dem Druckbett ausrichten (Lay-Flat)'
+        description: 'Intelligente DfAM-Druckorientierung (planare Basisflächen & minimale Überhänge)'
+        required: false
+        default: false
+        type: boolean
+      smooth_mesh:
+        description: 'Volumen-erhaltendes Taubin-Smoothing anwenden'
+        required: false
+        default: false
+        type: boolean
+      shrinkage_xy:
+        description: 'Optionale geometrische XY-Schrumpfungskompensation in % (z. B. 0.5)'
+        required: false
+        default: '0'
+        type: string
+      hole_compensation:
+        description: 'Optionale Bohrungskompensation xy_hole_compensation in mm (z. B. 0.1)'
+        required: false
+        default: '0'
+        type: string
+      structural_reinforcement:
+        description: 'Automatische 3MF-Strukturverstärkungen (Wandlinien/Gyroid/Brim) aktivieren'
+        required: false
+        default: true
+        type: boolean
+      allow_model_hooks:
+        description: 'Modellspezifische optimize.py-Hooks ausführen (NUR für geprüfte eigene Modelle aktivieren!)'
         required: false
         default: false
         type: boolean
@@ -129,7 +162,7 @@ jobs:
               lower="$(echo "$file" | tr '[:upper:]' '[:lower:]')"
               case "$lower" in
                 *_optimiert*.3mf) continue ;;
-                *.stl|*.3mf)
+                *.stl|*.3mf|*.step|*.stp)
                   if [ -f "$file" ]; then
                     echo "$file" >> /tmp/p2s-artifacts/targets.txt
                   fi
@@ -152,10 +185,16 @@ jobs:
         if: steps.targets.outputs.has_targets == 'true'
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           MATERIAL: ${{ inputs.material || 'ABS' }}
           QUALITY: ${{ inputs.quality || 'industrial' }}
           SUPPORTS: ${{ inputs.supports || 'auto' }}
           AUTO_ORIENT: ${{ inputs.auto_orient || false }}
+          SMOOTH_MESH: ${{ inputs.smooth_mesh || false }}
+          SHRINKAGE_XY: ${{ inputs.shrinkage_xy || '0' }}
+          HOLE_COMPENSATION: ${{ inputs.hole_compensation || '0' }}
+          STRUCTURAL_REINFORCEMENT: ${{ inputs.structural_reinforcement != false }}
+          ALLOW_MODEL_HOOKS: ${{ inputs.allow_model_hooks || false }}
           FORCE: ${{ inputs.force || false }}
         run: |
           set -euo pipefail
@@ -165,11 +204,24 @@ jobs:
             --material "$MATERIAL"
             --quality "$QUALITY"
             --supports "$SUPPORTS"
+            --shrinkage-xy "$SHRINKAGE_XY"
+            --hole-compensation "$HOLE_COMPENSATION"
             --report /tmp/p2s-artifacts/optimization-report.md
             --json-report /tmp/p2s-artifacts/optimization-report.json
           )
           if [ "$AUTO_ORIENT" = "true" ]; then
             ARGS+=(--auto-orient)
+          fi
+          if [ "$SMOOTH_MESH" = "true" ]; then
+            ARGS+=(--smooth-mesh)
+          fi
+          if [ "$STRUCTURAL_REINFORCEMENT" = "false" ]; then
+            ARGS+=(--no-structural-reinforcement)
+          fi
+          # Sicherheit (AGENTS.md): Per-Modell-Hooks niemals bei push/pull_request ausführen,
+          # sondern ausschließlich bei explizitem manuellem workflow_dispatch-Opt-In.
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_MODEL_HOOKS" = "true" ]; then
+            ARGS+=(--allow-model-hooks)
           fi
           if [ "$FORCE" = "true" ]; then
             ARGS+=(--force)

@@ -35,7 +35,7 @@ def render_markdown_report(results: list[OptimizationResult]) -> str:
     ]
 
     if not results:
-        lines.append("Keine neuen oder unoptimierten `.stl`/`.3mf`-Dateien gefunden.")
+        lines.append("Keine neuen oder unoptimierten `.stl`/`.3mf`/`.step`-Dateien gefunden.")
         lines.append("")
         return "\n".join(lines)
 
@@ -94,10 +94,32 @@ def render_markdown_report(results: list[OptimizationResult]) -> str:
                 f"Lizenz: `{res.source_metadata.get('License', 'nicht angegeben')}`, "
                 f"Autor: `{res.source_metadata.get('Designer', 'nicht angegeben')}`",
                 "",
-                "### Geometrie- & Mesh-Prüfung",
+                "### Stufe 1: CAD- & Python-Struktur-/Geometrie-Optimierung (DfAM)",
                 "",
             ]
         )
+
+        if res.cad_backend_used:
+            lines.append(f"- **CAD-Backend:** `{res.cad_backend_used}`")
+            for act in res.cad_actions_de:
+                lines.append(f"  - {act}")
+        if res.hook_report and res.hook_report.discovered:
+            hook_status = "Ausgeführt" if res.hook_report.executed else "Übersprungen (Sicherheit / AGENTS.md)"
+            lines.append(
+                f"- **Per-Modell Python-Hook (`{res.hook_report.hook_path.name if res.hook_report.hook_path else 'optimize.py'}`):** "
+                f"**{hook_status}** – {res.hook_report.summary_de}"
+            )
+        if res.slicer_reinforcement_reasons_de:
+            lines.append("- **Automatische 3MF-Strukturverstärkungen:**")
+            for reason in res.slicer_reinforcement_reasons_de:
+                lines.append(f"  - {reason}")
+        if (
+            not res.cad_backend_used
+            and not (res.hook_report and res.hook_report.discovered)
+            and not res.slicer_reinforcement_reasons_de
+        ):
+            lines.append("- **CAD-/Hook-Vorstufe:** Mesh-Eingabe ohne zusätzliches CAD-Backend/Hook-Skript.")
+        lines.append("")
 
         for idx, analysis in enumerate(res.part_analyses, start=1):
             part_title = res.part_names[idx - 1] if idx - 1 < len(res.part_names) else f"Teil {idx}"
@@ -108,6 +130,7 @@ def render_markdown_report(results: list[OptimizationResult]) -> str:
             b = analysis.before
             a = analysis.after
             d = analysis.diagnostics
+            s = analysis.dfam.structural
 
             lines.extend(
                 [
@@ -120,26 +143,41 @@ def render_markdown_report(results: list[OptimizationResult]) -> str:
                     f"| Volumen / Oberfläche | {b.volume_cm3:.2f} cm³ / {b.area_cm2:.1f} cm² | {a.volume_cm3:.2f} cm³ / {a.area_cm2:.1f} cm² |",
                     f"| Z-Unterkante (min Z) | {b.bounds_min_mm[2]:.2f} mm | {a.bounds_min_mm[2]:.2f} mm |",
                     "",
-                    "**Druckbarkeitsdiagnose (P2S):**",
+                    "**DfAM- & Druckbarkeitsdiagnose (P2S):**",
                     f"- Bauraum-Passung (256 × 256 × 256 mm): **{_fmt_bool(d.fits_build_volume)}** "
                     f"(mit {d.brim_width_mm:.0f} mm Brim: **{_fmt_bool(d.fits_with_brim)}**)",
-                    f"- Überhangfläche (> 45°): **{d.overhang_area_pct:.1f} %** ({d.overhang_face_count} Dreiecke) → "
+                    f"- Überhangfläche (> 45° / steil > 60°): **{d.overhang_area_pct:.1f} %** ({d.overhang_face_count} Dreiecke) / "
+                    f"**{s.steep_overhang_area_pct:.1f} %** ({s.steep_overhang_face_count} Dreiecke) → "
                     f"Stützstrukturen empfohlen: **{_fmt_bool(d.support_recommended)}**",
                     f"- Druckbett-Auflagefläche (Z ≈ 0): **{d.bed_contact_area_mm2:.1f} mm²**",
                     f"- Geschätzte min. Wandstärke: "
                     f"**{f'{d.estimated_min_thickness_mm:.2f} mm' if d.estimated_min_thickness_mm is not None else 'nicht bestimmbar'}** "
                     f"(Dünnwand-Risiko < 0,80 mm: **{_fmt_bool(d.thin_wall_risk)}**)",
+                    f"- Kerbspannungsrisiko (scharfe konkave Übergänge > 75°): "
+                    f"**{_fmt_bool(s.stress_concentration_risk)}** "
+                    f"({s.sharp_concave_edge_count} Kanten, {s.sharp_concave_edge_length_mm:.1f} mm)",
+                    f"- Warping-Risiko: **{s.warp_risk_level.upper()}** ({s.warp_risk_reason_de})",
                     "",
                 ]
             )
 
+            if analysis.dfam.orientation is not None:
+                lines.append(f"**Orientierungsbewertung:** {analysis.dfam.orientation.reason_de}")
+                lines.append("")
+
             if analysis.repairs_applied:
-                lines.append("**Durchgeführte Optimierungen / Reparaturen:**")
+                lines.append("**Durchgeführte Geometrie- & DfAM-Optimierungen:**")
                 for rep in analysis.repairs_applied:
                     lines.append(f"- {rep}")
                 lines.append("")
             else:
-                lines.append("**Durchgeführte Optimierungen / Reparaturen:** Keine Geometrie-Korrektur erforderlich.")
+                lines.append("**Durchgeführte Geometrie- & DfAM-Optimierungen:** Keine Geometrie-Korrektur erforderlich.")
+                lines.append("")
+
+            if s.structural_recommendations_de:
+                lines.append("**Konstruktive / CAD-Empfehlungen (DfAM):**")
+                for rec in s.structural_recommendations_de:
+                    lines.append(f"- {rec}")
                 lines.append("")
 
             if d.warnings_de:
@@ -151,7 +189,7 @@ def render_markdown_report(results: list[OptimizationResult]) -> str:
         # P2S-Druckeinstellungen
         lines.extend(
             [
-                "### Angewendete Bambu Lab P2S Druckeinstellungen",
+                "### Stufe 2: Angewendete Bambu Lab P2S Druckeinstellungen (3MF)",
                 "",
                 f"- **Qualitätsprofil:** `{res.quality}` – {q_prof.label_de} ({q_prof.provenance_de})",
                 f"- **Materialprofil:** `{res.material}` – {m_pres.label_de} ({m_pres.provenance_de})",
@@ -206,6 +244,21 @@ def render_json_report(results: list[OptimizationResult]) -> str:
             "skipped": res.skipped,
             "skip_reason": res.skip_reason,
             "source_metadata": res.source_metadata,
+            "cad_backend_used": res.cad_backend_used,
+            "cad_actions_de": res.cad_actions_de,
+            "hook_report": (
+                {
+                    "hook_path": str(res.hook_report.hook_path) if res.hook_report.hook_path else None,
+                    "discovered": res.hook_report.discovered,
+                    "executed": res.hook_report.executed,
+                    "skipped_for_security": res.hook_report.skipped_for_security,
+                    "summary_de": res.hook_report.summary_de,
+                }
+                if res.hook_report is not None
+                else None
+            ),
+            "slicer_reinforcements": res.slicer_reinforcements,
+            "slicer_reinforcement_reasons_de": res.slicer_reinforcement_reasons_de,
             "parts": [
                 {
                     "name": res.part_names[i] if i < len(res.part_names) else f"part_{i + 1}",

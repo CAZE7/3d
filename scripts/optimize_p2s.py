@@ -12,6 +12,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from p2s_optimizer.cad_backend import CadOptions
+from p2s_optimizer.dfam_optimizer import DfamConfig
 from p2s_optimizer.pipeline import optimize_path
 from p2s_optimizer.profiles import MATERIAL_PRESETS, QUALITY_PROFILES
 from p2s_optimizer.reporter import render_json_report, render_markdown_report
@@ -22,15 +24,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="optimize_p2s.py",
         description=(
-            "Optimiert .stl- und .3mf-Dateien automatisch auf Industriequalität "
-            "für den Bambu Lab P2S (0,4 mm Düse, 256×256×256 mm Bauraum)."
+            "Optimiert .stl-, .3mf- und .step/.stp-Dateien automatisch (DfAM-Geometrie-/"
+            "Strukturoptimierung + Industriequalität-3MF) für den Bambu Lab P2S "
+            "(0,4 mm Düse, 256×256×256 mm Bauraum)."
         ),
     )
     parser.add_argument(
         "targets",
         nargs="+",
         type=Path,
-        help="Einzelne .stl/.3mf-Datei(en) oder Verzeichnis(se) (z. B. models/).",
+        help="Einzelne .stl/.3mf/.step-Datei(en) oder Verzeichnis(se) (z. B. models/).",
     )
     parser.add_argument(
         "--material",
@@ -71,7 +74,60 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--auto-orient",
         action="store_true",
-        help="Richtet Bauteile automatisch flach auf dem Druckbett aus (Lay-Flat-Heuristik).",
+        help="Intelligente DfAM-Druckorientierung (planare Basisflächen, konvexe Hülle, Überhänge).",
+    )
+    parser.add_argument(
+        "--no-flatten-base",
+        action="store_true",
+        help="Deaktiviert die automatische Basis-Planarisierung nahe Z = 0.",
+    )
+    parser.add_argument(
+        "--smooth-mesh",
+        action="store_true",
+        help="Wendet volumen-erhaltendes Taubin-Smoothing mit Maßhaltigkeitsprüfung an.",
+    )
+    parser.add_argument(
+        "--shrinkage-xy",
+        type=float,
+        default=0.0,
+        help="Optionale geometrische XY-Schrumpfungskompensation in Prozent (z. B. 0.5 für +0,5 %%).",
+    )
+    parser.add_argument(
+        "--shrinkage-z",
+        type=float,
+        default=0.0,
+        help="Optionale geometrische Z-Schrumpfungskompensation in Prozent (z. B. 0.2).",
+    )
+    parser.add_argument(
+        "--hole-compensation",
+        type=float,
+        default=0.0,
+        help="Optionale Bambu-Studio Bohrungskompensation (`xy_hole_compensation`) in mm (z. B. 0.1).",
+    )
+    parser.add_argument(
+        "--no-structural-reinforcement",
+        action="store_true",
+        help="Deaktiviert automatische 3MF-Strukturverstärkungen (Wandlinien/Gyroid/Brim).",
+    )
+    parser.add_argument(
+        "--cad-fillet",
+        type=float,
+        default=0.0,
+        help="Optionaler CAD-Verrundungsradius (mm) für .step/.stp-Eingaben (erfordert cadquery/build123d).",
+    )
+    parser.add_argument(
+        "--cad-chamfer",
+        type=float,
+        default=0.0,
+        help="Optionale CAD-Bodenfase (mm) für .step/.stp-Eingaben gegen Elefantenfuß.",
+    )
+    parser.add_argument(
+        "--allow-model-hooks",
+        action="store_true",
+        help=(
+            "Explizite Freigabe zur Ausführung modellspezifischer `optimize.py`-Hooks "
+            "(Standard: deaktiviert gemäß AGENTS.md)."
+        ),
     )
     parser.add_argument(
         "--supports",
@@ -133,6 +189,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.output is not None and len(args.targets) > 1:
         parser.error("--output kann nur mit genau einer Eingabedatei verwendet werden.")
 
+    dfam_config = DfamConfig(
+        auto_orient=args.auto_orient,
+        flatten_base=not args.no_flatten_base,
+        smooth_mesh=args.smooth_mesh,
+        shrinkage_compensation_xy_pct=args.shrinkage_xy,
+        shrinkage_compensation_z_pct=args.shrinkage_z,
+        xy_hole_compensation_mm=args.hole_compensation,
+        structural_reinforcement=not args.no_structural_reinforcement,
+    )
+    cad_options = CadOptions(
+        fillet_radius_mm=args.cad_fillet,
+        base_chamfer_mm=args.cad_chamfer,
+    )
+
     all_results = []
     for target in args.targets:
         results = optimize_path(
@@ -145,6 +215,9 @@ def main(argv: list[str] | None = None) -> int:
             supports=args.supports,
             dry_run=args.dry_run,
             force=args.force,
+            dfam_config=dfam_config,
+            cad_options=cad_options,
+            allow_model_hooks=args.allow_model_hooks,
         )
         all_results.extend(results)
 
