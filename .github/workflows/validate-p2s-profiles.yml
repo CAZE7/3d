@@ -1,0 +1,72 @@
+name: Validate P2S ABS Presets & 3MF Files
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Validate declarative P2S JSON presets
+        run: python3 tools/p2s_profile.py validate-preset profiles/p2s
+
+      - name: Validate changed .3mf files in pull request
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          base_ref = os.environ["BASE_REF"]
+          diff_cmd = [
+              "git", "diff", "--name-only", "-z", "--diff-filter=AMR",
+              f"origin/{base_ref}...HEAD", "--", "models",
+          ]
+          raw = subprocess.check_output(diff_cmd)
+          changed = [
+              p for p in raw.decode("utf-8").split("\0")
+              if p and p.lower().endswith(".3mf")
+          ]
+          if not changed:
+              print("No added or modified .3mf files under models/ in this pull request.")
+              sys.exit(0)
+
+          print("Validating changed .3mf files:")
+          for path in changed:
+              print(f"  - {path}")
+
+          rc = subprocess.call(["python3", "tools/p2s_profile.py", "validate", *changed])
+          sys.exit(rc)
+          PY
+
+      - name: Audit existing .3mf files under models/
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+
+          files = sorted(str(p) for p in Path("models").rglob("*.3mf"))
+          if not files:
+              print("No .3mf files found under models/.")
+          else:
+              subprocess.call(["python3", "tools/p2s_profile.py", "validate", *files])
+          PY

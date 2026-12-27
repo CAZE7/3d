@@ -1,0 +1,327 @@
+{
+  "schema_version": "1.0.0",
+  "description": "Validation schema for industrial Bambu Lab P2S ABS print presets and 3MF project_settings.config archives.",
+  "required_preset_fields": [
+    "schema_version",
+    "id",
+    "name",
+    "description",
+    "printer_model",
+    "nozzle_diameter",
+    "material",
+    "bambu_studio_version",
+    "settings"
+  ],
+  "tracked_keys": {
+    "during_print_exhaust_fan_speed": {
+      "category": "thermal",
+      "container": "list",
+      "value_type": "number",
+      "max": 30,
+      "min": 0,
+      "target": ["20"],
+      "unit": "%",
+      "rationale": "Limits chamber heat extraction during enclosed ABS prints to prevent warping and delamination."
+    },
+    "textured_plate_temp": {
+      "category": "thermal",
+      "container": "list",
+      "value_type": "number",
+      "min": 100,
+      "max": 115,
+      "target": ["100"],
+      "unit": "C",
+      "rationale": "Maintains bed adhesion and passive chamber temperature for ABS on textured PEI plates."
+    },
+    "textured_plate_temp_initial_layer": {
+      "category": "thermal",
+      "container": "list",
+      "value_type": "number",
+      "min": 100,
+      "max": 115,
+      "target": ["100"],
+      "unit": "C",
+      "rationale": "Prevents first-layer corner lifting on textured PEI plates."
+    },
+    "hot_plate_temp": {
+      "category": "thermal",
+      "container": "list",
+      "value_type": "number",
+      "min": 100,
+      "max": 115,
+      "target": ["100"],
+      "unit": "C",
+      "rationale": "Maintains bed adhesion for ABS on smooth/high-temp PEI plates."
+    },
+    "hot_plate_temp_initial_layer": {
+      "category": "thermal",
+      "container": "list",
+      "value_type": "number",
+      "min": 100,
+      "max": 115,
+      "target": ["100"],
+      "unit": "C",
+      "rationale": "Ensures reliable first-layer bonding on smooth/high-temp plates."
+    },
+    "eng_plate_temp": {
+      "category": "thermal",
+      "container": "list",
+      "value_type": "number",
+      "min": 100,
+      "max": 115,
+      "target": ["100"],
+      "unit": "C",
+      "rationale": "Maintains ABS bed temperature on engineering plates."
+    },
+    "eng_plate_temp_initial_layer": {
+      "category": "thermal",
+      "container": "list",
+      "value_type": "number",
+      "min": 100,
+      "max": 115,
+      "target": ["100"],
+      "unit": "C",
+      "rationale": "Ensures reliable first-layer adhesion on engineering plates."
+    },
+    "nozzle_temperature": {
+      "category": "thermal",
+      "container": "list",
+      "value_type": "number",
+      "min": 260,
+      "max": 280,
+      "target": ["270"],
+      "unit": "C",
+      "rationale": "Promotes strong inter-layer fusion in enclosed ABS printing."
+    },
+    "nozzle_temperature_initial_layer": {
+      "category": "thermal",
+      "container": "list",
+      "value_type": "number",
+      "min": 255,
+      "max": 275,
+      "target": ["260"],
+      "unit": "C",
+      "rationale": "Balances first-layer flow and adhesion without excessive ooze."
+    },
+    "fan_min_speed": {
+      "category": "cooling",
+      "container": "list",
+      "value_type": "number",
+      "min": 0,
+      "max": 0,
+      "target": ["0"],
+      "unit": "%",
+      "rationale": "Disables baseline part cooling fan to avoid ABS layer splitting."
+    },
+    "fan_max_speed": {
+      "category": "cooling",
+      "container": "list",
+      "value_type": "number",
+      "min": 0,
+      "max": 20,
+      "target": ["20"],
+      "unit": "%",
+      "rationale": "Caps maximum part cooling fan speed for short layer times."
+    },
+    "overhang_fan_speed": {
+      "category": "cooling",
+      "container": "list",
+      "value_type": "number",
+      "min": 0,
+      "max": 40,
+      "target": ["35"],
+      "unit": "%",
+      "rationale": "Limits cooling bursts on overhangs to prevent thermal shock in ABS."
+    },
+    "overhang_fan_threshold": {
+      "category": "cooling",
+      "container": "list",
+      "value_type": "percent",
+      "min": 40,
+      "max": 100,
+      "target": ["50%"],
+      "unit": "%",
+      "rationale": "Restricts overhang fan activation to steeper overhangs."
+    },
+    "close_fan_the_first_x_layers": {
+      "category": "cooling",
+      "container": "list",
+      "value_type": "number",
+      "min": 4,
+      "max": 10,
+      "target": ["4"],
+      "unit": "layers",
+      "rationale": "Keeps part cooling completely off during critical foundation layers."
+    },
+    "additional_cooling_fan_speed": {
+      "category": "cooling",
+      "container": "list",
+      "value_type": "number",
+      "min": 0,
+      "max": 0,
+      "target": ["0"],
+      "unit": "%",
+      "rationale": "Disables auxiliary side fan to prevent directional draft warping."
+    },
+    "no_slow_down_for_cooling_on_outwalls": {
+      "category": "cooling",
+      "container": "list",
+      "value_type": "enum",
+      "allowed": ["1"],
+      "target": ["1"],
+      "rationale": "Maintains consistent outer-wall sheen and extrusion pressure."
+    },
+    "slow_down_min_speed": {
+      "category": "cooling",
+      "container": "list",
+      "value_type": "number",
+      "min": 10,
+      "max": 20,
+      "target": ["15"],
+      "unit": "mm/s",
+      "rationale": "Bounds minimum cooling slowdown speed to avoid nozzle heat soak."
+    },
+    "filament_shrink": {
+      "category": "dimensional",
+      "container": "list",
+      "value_type": "enum",
+      "allowed": ["99.5%"],
+      "target": ["99.5%"],
+      "rationale": "Compensates for ~0.5% ABS thermal shrinkage on functional parts."
+    },
+    "enable_arc_fitting": {
+      "category": "quality",
+      "container": "scalar",
+      "value_type": "enum",
+      "allowed": ["1"],
+      "target": "1",
+      "rationale": "Enables G2/G3 arc fitting for smoother curved surfaces."
+    },
+    "filament_scarf_seam_type": {
+      "category": "quality",
+      "container": "list",
+      "value_type": "enum",
+      "allowed": ["contour"],
+      "target": ["contour"],
+      "rationale": "Uses contour scarf seams to minimize visible seam steps."
+    },
+    "outer_wall_speed": {
+      "category": "speed",
+      "container": "list",
+      "value_type": "number",
+      "min": 30,
+      "max": 90,
+      "target": ["80"],
+      "unit": "mm/s",
+      "rationale": "Keeps outer wall speed controlled for dimensional accuracy and finish."
+    },
+    "inner_wall_speed": {
+      "category": "speed",
+      "container": "list",
+      "value_type": "number",
+      "min": 50,
+      "max": 160,
+      "target": ["150"],
+      "unit": "mm/s",
+      "rationale": "Limits inner wall speed to preserve layer bonding in ABS."
+    },
+    "default_acceleration": {
+      "category": "speed",
+      "container": "list",
+      "value_type": "number",
+      "min": 1000,
+      "max": 6000,
+      "target": ["6000"],
+      "unit": "mm/s^2",
+      "rationale": "Reduces mechanical ringing and corner stress on enclosed ABS parts."
+    },
+    "outer_wall_acceleration": {
+      "category": "speed",
+      "container": "list",
+      "value_type": "number",
+      "min": 1000,
+      "max": 3000,
+      "target": ["3000"],
+      "unit": "mm/s^2",
+      "rationale": "Improves outer wall surface finish and dimensional precision."
+    },
+    "top_surface_speed": {
+      "category": "speed",
+      "container": "list",
+      "value_type": "number",
+      "min": 30,
+      "max": 80,
+      "target": ["75"],
+      "unit": "mm/s",
+      "rationale": "Produces clean, well-fused top surfaces without pillowing."
+    },
+    "layer_height": {
+      "category": "structure",
+      "container": "scalar",
+      "value_type": "number",
+      "min": 0.08,
+      "max": 0.24,
+      "target": "0.2",
+      "unit": "mm",
+      "rationale": "Valid layer height range for 0.4mm nozzle industrial ABS parts."
+    },
+    "wall_loops": {
+      "category": "structure",
+      "container": "scalar",
+      "value_type": "number",
+      "min": 3,
+      "max": 8,
+      "target": "3",
+      "unit": "walls",
+      "rationale": "Minimum perimeter wall count for structural durability."
+    },
+    "sparse_infill_density": {
+      "category": "structure",
+      "container": "scalar",
+      "value_type": "percent",
+      "min": 15,
+      "max": 50,
+      "target": "20%",
+      "unit": "%",
+      "rationale": "Balances mechanical strength with internal shrinkage stress."
+    },
+    "top_shell_layers": {
+      "category": "structure",
+      "container": "scalar",
+      "value_type": "number",
+      "min": 5,
+      "max": 12,
+      "target": "5",
+      "unit": "layers",
+      "rationale": "Ensures solid, sealed top surfaces over sparse infill."
+    },
+    "bottom_shell_layers": {
+      "category": "structure",
+      "container": "scalar",
+      "value_type": "number",
+      "min": 4,
+      "max": 10,
+      "target": "4",
+      "unit": "layers",
+      "rationale": "Provides rigid base thickness against warping forces."
+    },
+    "brim_type": {
+      "category": "adhesion",
+      "container": "scalar",
+      "value_type": "enum",
+      "allowed": ["outer_only", "outer_and_inner"],
+      "target": "outer_only",
+      "rationale": "Enforces brim adhesion to counter ABS corner curling."
+    },
+    "brim_width": {
+      "category": "adhesion",
+      "container": "scalar",
+      "value_type": "number",
+      "min": 6,
+      "max": 15,
+      "target": "8",
+      "unit": "mm",
+      "rationale": "Provides sufficient brim contact area for enclosed ABS prints."
+    }
+  }
+}
