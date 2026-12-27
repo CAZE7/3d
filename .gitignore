@@ -1,0 +1,4 @@
+__pycache__/
+*.py[cod]
+dfm-report.json
+dfm-report.md

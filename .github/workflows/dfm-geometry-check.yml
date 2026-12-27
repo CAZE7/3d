@@ -1,0 +1,94 @@
+name: DFM Geometry Check
+
+on:
+  pull_request:
+    paths:
+      - 'models/**'
+      - 'dfm_analyzer/**'
+      - 'dfm-config.json'
+      - '.github/workflows/dfm-geometry-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  dfm-analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run DFM analyzer unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Run DFM geometry analysis on models/
+        id: dfm
+        run: |
+          set +e
+          python3 -m dfm_analyzer models \
+            --config dfm-config.json \
+            --json-out dfm-report.json \
+            --markdown-out dfm-report.md \
+            --format none
+          rc=$?
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Verify models/ directory was not modified
+        run: git diff --exit-code -- models/
+
+      - name: Upload DFM report artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dfm-geometry-report
+          path: |
+            dfm-report.json
+            dfm-report.md
+
+      - name: Post or update PR comment
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- dfm-geometry-report -->';
+            const body = fs.readFileSync('dfm-report.md', 'utf8');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              { owner, repo, issue_number, per_page: 100 }
+            );
+            const existing = comments.find(
+              (c) => c.body && c.body.includes(marker)
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+
+      - name: Enforce DFM check status
+        if: steps.dfm.outputs.exit_code != '0'
+        run: |
+          echo "DFM geometry analysis reported hard failures (exit code ${{ steps.dfm.outputs.exit_code }}). See the PR comment or uploaded dfm-report.md for details."
+          exit "${{ steps.dfm.outputs.exit_code }}"
