@@ -1,0 +1,2 @@
+# Pinned development/test dependencies for CI (core pipeline uses Python stdlib only)
+pytest==8.3.5

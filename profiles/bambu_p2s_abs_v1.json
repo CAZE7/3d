@@ -1,0 +1,80 @@
+{
+  "from": "project",
+  "version": "02.09.02.65",
+  "profile_template_version": "bambu_p2s_abs_v1",
+  "printer_model": "Bambu Lab P2S",
+  "printer_settings_id": "Bambu Lab P2S 0.4 nozzle",
+  "print_settings_id": "0.20mm Standard @BBL P2S",
+  "filament_settings_id": [
+    "Bambu ABS @BBL P2S"
+  ],
+  "filament_type": [
+    "ABS"
+  ],
+  "curr_bed_type": "Textured PEI Plate",
+  "printable_area": [
+    "0x0",
+    "256x0",
+    "256x256",
+    "0x256"
+  ],
+  "printable_height": "256",
+  "bed_exclude_area": [],
+  "nozzle_diameter": [
+    "0.4"
+  ],
+  "layer_height": "0.2",
+  "initial_layer_print_height": "0.2",
+  "nozzle_temperature": [
+    "270"
+  ],
+  "nozzle_temperature_initial_layer": [
+    "260"
+  ],
+  "textured_plate_temp": [
+    "100"
+  ],
+  "textured_plate_temp_initial_layer": [
+    "100"
+  ],
+  "hot_plate_temp": [
+    "100"
+  ],
+  "hot_plate_temp_initial_layer": [
+    "100"
+  ],
+  "eng_plate_temp": [
+    "100"
+  ],
+  "eng_plate_temp_initial_layer": [
+    "100"
+  ],
+  "cool_plate_temp": [
+    "0"
+  ],
+  "fan_min_speed": [
+    "0"
+  ],
+  "fan_max_speed": [
+    "20"
+  ],
+  "overhang_fan_speed": [
+    "35"
+  ],
+  "auxiliary_fan": "1",
+  "additional_cooling_fan_speed": [
+    "0"
+  ],
+  "filament_shrink": [
+    "99.5%"
+  ],
+  "wall_loops": "4",
+  "top_shell_layers": "5",
+  "bottom_shell_layers": "4",
+  "sparse_infill_density": "30%",
+  "sparse_infill_pattern": "crosshatch",
+  "brim_type": "outer_only",
+  "brim_width": "8",
+  "enable_support": "0",
+  "support_type": "normal(auto)"
+}

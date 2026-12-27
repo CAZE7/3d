@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "p2s-pipeline"
+version = "0.1.0"
+description = "Geometry, Bambu Lab P2S ABS profile, and repository compliance validator and 3MF packager for CAZE7/3d"
+requires-python = ">=3.10"
+
+[project.scripts]
+p2s-pipeline = "p2s_pipeline.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
